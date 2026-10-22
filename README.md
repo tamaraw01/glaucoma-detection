@@ -80,8 +80,8 @@ data/
 
 ```bash
 # Clone repository
-git clone https://github.com/your-username/glaucoma-detection.git
-cd glaucoma-detection
+git clone https://github.com/tamaraw01/Glaucoma-Detection-from-Deep-Fundus-Images.git
+cd Glaucoma-Detection-from-Deep-Fundus-Images
 
 # Create virtual environment
 python -m venv venv
