@@ -123,6 +123,15 @@ python src/evaluate.py \
     --checkpoint outputs/checkpoints/best_model.pth
 ```
 
+Evaluation options and outputs are defined in [`src/evaluate.py`](src/evaluate.py):
+
+- `--split test` is the default; use `--split val` for the validation set.
+- `--threshold` defaults to `0.5`. A probability at or above the threshold maps to `GON+`; lower values map to `GON-`.
+- The prediction CSV is written to `cfg.paths.log_dir` as `test_predictions.csv` or `val_predictions.csv`. Its columns are `Image Name`, `True Label`, `Pred Label`, and `GON+ Probability` (rounded to four decimal places). Ensure this directory exists before evaluation; the evaluation script creates the figures directory but not the log directory.
+- Figures are saved to `cfg.paths.figures_dir` as `roc_curve.png`, `confusion_matrix.png`, and `prob_distribution.png`. Repeated evaluations overwrite these files, even when switching splits. The probability-distribution plot always marks `0.5`, including when `--threshold` differs; the predicted labels, confusion matrix, and classification metrics use the supplied threshold. AUC uses the probabilities directly.
+
+Evaluation rebuilds the data split using the supplied configuration. Keep the data, quality filter, split fractions, and seed consistent with training to evaluate the same held-out subset. The split logic is in [`src/dataset.py`](src/dataset.py).
+
 ### 4. Grad-CAM Visualization
 
 ```bash
