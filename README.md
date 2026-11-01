@@ -1,255 +1,95 @@
-# 🔬 Glaucoma Detection from Deep Fundus Images
+# Fundus-image classification with EfficientNet-B3
 
-<div align="center">
+A PyTorch research pipeline for binary classification of dataset labels `GON+` and `GON-`. The implementation separates patient-grouped data splitting, model construction, training, evaluation, and Grad-CAM visualization into Python modules.
 
-![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)
-![PyTorch](https://img.shields.io/badge/PyTorch-2.0%2B-EE4C2C?style=flat-square&logo=pytorch)
-![License](https://img.shields.io/badge/License-ODC_By-green?style=flat-square)
-![Dataset](https://img.shields.io/badge/Dataset-HYGD-orange?style=flat-square)
+This repository does not include a trained checkpoint, saved notebook outputs, or measured model results. It is not a diagnostic tool and has not established clinical performance.
 
-**Binary classification of Glaucomatous Optic Neuropathy (GON) from Deep Fundus Images using EfficientNet-B3**
+## Implementation
 
-[Overview](#-overview) • [Dataset](#-dataset) • [Installation](#-installation) • [Usage](#-usage) • [Results](#-results) • [Citation](#-citation)
+| Component | Source |
+|---|---|
+| Quality filtering, patient-grouped splits, augmentation and weighted sampling | [src/dataset.py](src/dataset.py) |
+| ImageNet-pretrained EfficientNet-B3 backbone and binary classification head | [src/model.py](src/model.py) |
+| AdamW training, cosine scheduling, early stopping and TensorBoard logging | [src/train.py](src/train.py) |
+| Thresholded predictions, classification metrics and diagnostic plots | [src/evaluate.py](src/evaluate.py) |
+| Gradient-based activation maps | [src/gradcam.py](src/gradcam.py) |
+| Metrics, seeding and checkpoint helpers | [src/utils.py](src/utils.py) |
 
-</div>
+Grad-CAM visualizes gradients of the positive-class logit. It does not establish that highlighted regions are medically meaningful or explain a negative-class decision.
 
----
+## Data and split checks
 
-## 📋 Overview
+The tracked data consists of `data/Images/` and [data/Labels.csv](data/Labels.csv). The CSV includes `Image Name`, `Patient`, `Label`, and `Quality Score`. The existing dataset reference is the [HYGD dataset listing](https://www.kaggle.com/datasets/augieaditama/hillel-yaffe-glaucoma-dataset-hygd); confirm its attribution and reuse terms before redistribution.
 
-This project implements a deep learning pipeline for automated detection of **Glaucomatous Optic Neuropathy (GON)** from Deep Fundus Images (DFIs). Using transfer learning with **EfficientNet-B3**, the model classifies each fundus image as either:
+The default [configuration](configs/efficientnet_b3.yaml) filters out quality scores below `3`, then uses two `GroupShuffleSplit` operations with seed `42`. Fractions apply to patient groups, not exact image counts. Running the source split function on the tracked labels gives:
 
-- `GON+` — Glaucomatous (positive)
-- `GON-` — Non-glaucomatous (negative)
+| Subset | Images | Patient groups |
+|---|---:|---:|
+| Train | 514 | 200 |
+| Validation | 110 | 43 |
+| Test | 117 | 43 |
 
-### Key Features
+The three patient-group intersections are empty. This is a data-split check, not a model evaluation or proof that every source of leakage is absent. Keep the data, quality cutoff, split fractions and seed unchanged when evaluating a checkpoint.
 
-- ✅ Transfer learning with **EfficientNet-B3** (ImageNet pretrained)
-- ✅ **Weighted loss** to handle class imbalance (548 GON+ vs 199 GON-)
-- ✅ **Quality-score-aware** filtering & sample weighting
-- ✅ Comprehensive evaluation: AUC-ROC, F1, Sensitivity, Specificity
-- ✅ Grad-CAM visualizations for model explainability
-- ✅ Full experiment logging with **TensorBoard**
-- ✅ Reproducible training with fixed random seeds
+## Environment
 
----
-
-## 📁 Dataset
-
-**Hillel Yaffe Glaucoma Dataset (HYGD)** — 747 annotated Deep Fundus Images.
-
-```
-data/
-├── Images/          ← 747 DFIs in JPG format (1:1 aspect ratio)
-│   ├── 1_0.jpg
-│   ├── 1_1.jpg
-│   └── ...
-└── Labels.csv       ← Metadata & annotations
-```
-
-| Column | Description |
-|--------|-------------|
-| `Image Name` | Filename (e.g. `188_1.jpg`) |
-| `Patient` | Unique patient ID |
-| `Label` | `GON+` or `GON-` |
-| `Quality Score` | Image quality score (1–10) |
-
-| Split | GON+ | GON- | Total |
-|-------|------|------|-------|
-| Train (70%) | 384 | 139 | 523 |
-| Val (15%) | 82 | 30 | 112 |
-| Test (15%) | 82 | 30 | 112 |
-
-> ⚠️ Patient-level splitting is used to prevent data leakage.
-
-### Download Dataset
-
-1. Go to [Kaggle Dataset](https://www.kaggle.com/datasets/augieaditama/hillel-yaffe-glaucoma-dataset-hygd)
-2. Download and extract to `data/`
-3. Ensure structure matches above
-
----
-
-## ⚙️ Installation
-
-### Prerequisites
-- Python 3.9+
-- CUDA 11.8+ (optional, for GPU training)
-
-### Setup
+From the repository root:
 
 ```bash
-# Clone repository
-git clone https://github.com/tamaraw01/Glaucoma-Detection-from-Deep-Fundus-Images.git
-cd Glaucoma-Detection-from-Deep-Fundus-Images
-
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate        # Linux/macOS
-# venv\Scripts\activate         # Windows
-
-# Install dependencies
-pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 ```
 
----
+Dependencies have lower bounds but are not locked. The full ML environment and GPU pipeline have not been exercised by the documentation audit. A CUDA GPU is recommended for the configured 50 epochs, batch size `32`, and 300 x 300 inputs; the scripts fall back to CPU when CUDA is unavailable.
 
-## 🚀 Usage
+## Training caveat
 
-### 1. Exploratory Data Analysis
+The default training path has a tensor-shape error that requires a source fix before a normal run. Both loops in `src/train.py` squeeze logits to shape `(B,)`; with default label smoothing `0.1`, `LabelSmoothingBCE.forward` in `src/model.py` calls `squeeze(1)` again. That dimension does not exist.
 
-```bash
-jupyter notebook notebooks/01_eda.ipynb
-```
-
-### 2. Train the Model
+A configuration workaround is to set `training.label_smoothing: 0.0` before training, which selects plain `BCEWithLogitsLoss`. This workaround has not been verified with a full training run. The documented command is:
 
 ```bash
-# Using default config
 python src/train.py --config configs/efficientnet_b3.yaml
-
-# Override specific parameters
-python src/train.py --config configs/efficientnet_b3.yaml \
-    --epochs 50 \
-    --batch_size 32 \
-    --lr 1e-4
 ```
 
-### 3. Evaluate
+Optional CLI overrides are `--epochs`, `--batch_size`, `--lr`, and `--resume`. Training writes its best checkpoint to `outputs/checkpoints/best_model.pth`, histories and test metrics under `outputs/logs/`, and TensorBoard events. Repeated runs reuse output paths; preserve earlier artifacts yourself.
+
+## Evaluation and visualization
+
+These commands require a compatible checkpoint that is not supplied:
 
 ```bash
+mkdir -p outputs/logs outputs/figures
 python src/evaluate.py \
     --config configs/efficientnet_b3.yaml \
-    --checkpoint outputs/checkpoints/best_model.pth
-```
+    --checkpoint outputs/checkpoints/best_model.pth \
+    --split test --threshold 0.5
 
-Evaluation options and outputs are defined in [`src/evaluate.py`](src/evaluate.py):
-
-- `--split test` is the default; use `--split val` for the validation set.
-- `--threshold` defaults to `0.5`. A probability at or above the threshold maps to `GON+`; lower values map to `GON-`.
-- The prediction CSV is written to `cfg.paths.log_dir` as `test_predictions.csv` or `val_predictions.csv`. Its columns are `Image Name`, `True Label`, `Pred Label`, and `GON+ Probability` (rounded to four decimal places). Ensure this directory exists before evaluation; the evaluation script creates the figures directory but not the log directory.
-- Figures are saved to `cfg.paths.figures_dir` as `roc_curve.png`, `confusion_matrix.png`, and `prob_distribution.png`. Repeated evaluations overwrite these files, even when switching splits. The probability-distribution plot always marks `0.5`, including when `--threshold` differs; the predicted labels, confusion matrix, and classification metrics use the supplied threshold. AUC uses the probabilities directly.
-
-Evaluation rebuilds the data split using the supplied configuration. Keep the data, quality filter, split fractions, and seed consistent with training to evaluate the same held-out subset. The split logic is in [`src/dataset.py`](src/dataset.py).
-
-### 4. Grad-CAM Visualization
-
-```bash
 python src/gradcam.py \
+    --config configs/efficientnet_b3.yaml \
     --checkpoint outputs/checkpoints/best_model.pth \
     --image_path data/Images/188_1.jpg
-```
 
-### 5. Monitor Training
-
-```bash
 tensorboard --logdir outputs/logs/
 ```
 
----
+Evaluation writes `test_predictions.csv` or `val_predictions.csv` to `cfg.paths.log_dir`, with columns `Image Name`, `True Label`, `Pred Label`, and `GON+ Probability`. It creates the figures directory but not the log directory, hence the explicit setup above.
 
-## 📊 Results
+The decision threshold controls predicted labels and classification metrics. AUC uses probabilities. `prob_distribution.png` always marks `0.5`, even if another threshold is supplied. Evaluation overwrites `roc_curve.png`, `confusion_matrix.png`, and `prob_distribution.png` when switching splits or thresholds.
 
-> Results will be updated after training on full dataset.
+## Notebooks
 
-| Metric | Value |
-|--------|-------|
-| AUC-ROC | — |
-| Accuracy | — |
-| Sensitivity (Recall) | — |
-| Specificity | — |
-| F1-Score | — |
-| Precision | — |
+[01_eda.ipynb](notebooks/01_eda.ipynb) explores labels, quality scores and patient groups. [02_inference.ipynb](notebooks/02_inference.ipynb) loads a checkpoint and displays predictions and activation maps.
 
-### Training Curves
+Notebook paths assume a working directory of `notebooks/`, while the YAML data paths assume the repository root. Before executing inference, resolve these paths consistently, for example by changing `cfg.paths.labels_csv` and `cfg.paths.images_dir` to `../data/Labels.csv` and `../data/Images/` when working from `notebooks/`. Create `outputs/figures/` before EDA saves plots. Neither notebook contains saved execution results.
 
-*(Generated after training — see `outputs/figures/`)*
+## Limits and reuse
 
----
+- Class weighting and quality-aware weighted sampling are enabled together by `training.use_weighted_loss`. Their combined effect needs validation rather than an assumption that it improves performance.
+- Several configuration fields, including augmentation settings and `warmup_epochs`, are not consumed by the current implementation. Read the source before treating the YAML as a complete experiment specification.
+- Fixed seeds do not guarantee identical results across hardware and dependency versions. No external validation, uncertainty calibration, or deployment evaluation is supplied.
+- Load only trusted checkpoints. The loader in `src/utils.py` uses `torch.load`; its deserialization behavior depends on the installed PyTorch version.
+- [LICENSE.txt](LICENSE.txt) contains ODC Attribution License text, which addresses database rights. It does not by itself resolve separate image rights or provide an unambiguous software license. Confirm permissions before reuse.
 
-## 🗂️ Project Structure
-
-```
-glaucoma-detection/
-├── data/
-│   ├── Images/                  ← Raw fundus images
-│   └── Labels.csv               ← Annotations & metadata
-│
-├── src/
-│   ├── dataset.py               ← PyTorch Dataset & DataLoader
-│   ├── model.py                 ← EfficientNet-B3 model definition
-│   ├── train.py                 ← Training loop
-│   ├── evaluate.py              ← Evaluation & metrics
-│   ├── gradcam.py               ← Grad-CAM visualization
-│   └── utils.py                 ← Helper functions
-│
-├── configs/
-│   └── efficientnet_b3.yaml     ← Hyperparameters & settings
-│
-├── notebooks/
-│   ├── 01_eda.ipynb             ← Exploratory Data Analysis
-│   └── 02_inference.ipynb       ← Inference & visualization
-│
-├── outputs/
-│   ├── checkpoints/             ← Saved model weights
-│   ├── logs/                    ← TensorBoard logs
-│   └── figures/                 ← Plots & Grad-CAM outputs
-│
-├── requirements.txt
-├── .gitignore
-└── README.md
-```
-
----
-
-## 📖 Citation
-
-If you use this dataset in your research, please cite:
-
-```bibtex
-@misc{hygd2025,
-  author    = {Abramovich, O. and Pizem, H. and Fhima, J. and Berkowitz, E. and Gofrit, B. and Meisel, M. and others},
-  title     = {Hillel Yaffe Glaucoma Dataset (HYGD) (version 1.0.0)},
-  year      = {2025},
-  publisher = {PhysioNet},
-  doi       = {10.13026/xxxxx}
-}
-
-@article{gonet2025,
-  author  = {Abramovich, O. and Pizem, H. and Fhima, J. and Berkowitz, E. and Gofrit, B. and Meisel, M. and others},
-  title   = {GONet: A Generalizable Deep Learning Model for Glaucoma Detection},
-  journal = {arXiv},
-  year    = {2025}
-}
-```
-
-If using quality scores, also cite:
-
-```bibtex
-@article{fundusqnet2023,
-  author  = {Abramovich, O. and Pizem, H. and Van Eijgen, J. and Oren, I. and Melamed, J. and Stalmans, I. and others},
-  title   = {FundusQ-Net: A regression quality assessment deep learning algorithm for fundus images quality grading},
-  journal = {Computer Methods and Programs in Biomedicine},
-  volume  = {239},
-  pages   = {107522},
-  year    = {2023}
-}
-```
-
----
-
-## 📄 License
-
-This project is licensed under the [ODC Attribution License (ODC-By)](https://opendatacommons.org/licenses/by/1-0/).
-
----
-
-## 📬 Contact
-
-For dataset inquiries: [orabramovich@campus.technion.ac.il](mailto:orabramovich@campus.technion.ac.il)
-
----
-
-<div align="center">
-Made with ❤️ for medical AI research
-</div>
+Dataset citations should come from a verified primary dataset record. No placeholder DOI or unverified bibliography is provided here.
